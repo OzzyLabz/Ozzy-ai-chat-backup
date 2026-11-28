@@ -23,6 +23,7 @@ struct ParsedSession {
     var badLines = 0         // строк, которые не удалось разобрать как JSON
     var fallback = false     // сохранено запасным способом
     var version: String?     // версия формата, если источник её пишет
+    var helper = false       // служебная ветка подагента, а не разговор с человеком
 
     mutating func add(_ role: Role, _ text: String, _ date: Date?, alts: [String] = []) {
         let clean = text.trimmingCharacters(in: .whitespacesAndNewlines)
@@ -376,6 +377,32 @@ enum CodexReader {
         return map
     }
 
+    // Многоагентный режим Codex: подагент работает в своей ветке со своим файлом сессии.
+    // Там нет разговора с человеком — только служебные сообщения между агентами, поэтому такие ветки пропускаем
+    // (как боковые ветки Claude Code с isSidechain). Признак — родитель в session_meta.
+    // Пометка вида разговора: user, voice_chat, chatgpt_handoff, agent_created_thread — это человек, их сохраняем;
+    // subagent и guardian_review — служебные. Неизвестные виды считаем человеческими, чтобы ничего не потерять.
+    static let helperSources: Set<String> = ["subagent", "guardian_review"]
+
+    static func isHelper(_ meta: [String: Any]) -> Bool {
+        if let kind = meta["thread_source"] as? String, helperSources.contains(kind) { return true }
+        if meta["parent_thread_id"] != nil { return true }
+        if let source = meta["source"] as? [String: Any], source["subagent"] != nil { return true }
+        return false
+    }
+
+    // Дешёвая проверка по первой строке файла, чтобы не читать ветку подагента целиком.
+    static func isHelperFile(_ url: URL) -> Bool {
+        guard let handle = try? FileHandle(forReadingFrom: url) else { return false }
+        defer { try? handle.close() }
+        let chunk = handle.readData(ofLength: 1 << 16)
+        guard let nl = chunk.firstIndex(of: 0x0A) else { return false }
+        guard let d = jsonObject(chunk.subdata(in: chunk.startIndex..<nl)),
+              d["type"] as? String == "session_meta",
+              let p = d["payload"] as? [String: Any] else { return false }
+        return isHelper(p)
+    }
+
     static func parse(_ url: URL, fallbackID: String) -> ParsedSession {
         var items = ParsedSession(id: fallbackID)      // из item_completed (новые версии)
         var events = ParsedSession(id: fallbackID)     // из event_msg user_message/agent_message
@@ -384,6 +411,7 @@ enum CodexReader {
         var cwd: String?
         var metaDate: Date?
         var version: String?
+        var helper = false
         forEachLine(url, markers: markers) { line, last in
             guard let d = jsonObject(line) else { if !last { raw.badLines += 1 }; return }
             let type = d["type"] as? String
@@ -394,6 +422,7 @@ enum CodexReader {
                 if id == nil {
                     id = p["id"] as? String; cwd = p["cwd"] as? String
                     metaDate = Fmt.date(p["timestamp"]); version = p["cli_version"] as? String
+                    helper = isHelper(p)
                 }
             case ("event_msg", "item_completed"):
                 guard let item = p["item"] as? [String: Any] else { return }
@@ -425,8 +454,9 @@ enum CodexReader {
         s.id = id ?? fallbackID
         s.cwd = cwd
         s.version = version
+        s.helper = helper
         if s.start == nil { s.start = metaDate }
-        if s.turns.isEmpty {
+        if s.turns.isEmpty && !helper {
             var g = Generic.parseLines(url, id: s.id)
             g.cwd = cwd; g.version = version
             if !g.turns.isEmpty { return g }

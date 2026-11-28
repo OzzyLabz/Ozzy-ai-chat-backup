@@ -14,6 +14,7 @@ EXTRA=""
 
 LINK="Applications"   # Finder сам показывает его на языке системы (у русских — «Программы»)
 BG="$ROOT/dmg/background.png"
+ICNS="$ROOT/Resources/AppIcon.icns"   # из неё — значок тома и значок самого файла DMG
 OUT="$ROOT/dist/$OUT_NAME"
 [ -d "$APP" ] || { echo "Нет программы: $APP"; exit 1; }
 [ -f "$BG" ] || { echo "Нет фона: $BG"; exit 1; }
@@ -31,6 +32,8 @@ if [ -n "$EXTRA" ]; then
   ditto "$EXTRA" "$STAGE/$EXTRA_NAME"
   find "$STAGE/$EXTRA_NAME" -name $'Icon\r' -delete
 fi
+# Значок тома: окно образа в Finder и его строка в боковой панели — со значком программы.
+[ -f "$ICNS" ] && cp "$ICNS" "$STAGE/.VolumeIcon.icns"
 sips -z 545 900 "$BG" --out "$WORK/bg1.png" >/dev/null
 cp "$BG" "$WORK/bg2.png"
 tiffutil -cathidpicheck "$WORK/bg1.png" "$WORK/bg2.png" -out "$STAGE/.background/background.tiff" 2>/dev/null
@@ -77,10 +80,21 @@ end run
 OSA
 sync
 rm -rf "/Volumes/$VOL/.fseventsd" 2>/dev/null || true
+# Значок тома включается этим признаком — без него .VolumeIcon.icns не показывается.
+[ -f "$ICNS" ] && xcrun SetFile -a C "/Volumes/$VOL"
 hdiutil detach "/Volumes/$VOL" >/dev/null
 mkdir -p "$ROOT/dist"
 hdiutil convert "$WORK/rw.dmg" -format UDZO -imagekey zlib-level=9 -ov -o "$OUT" >/dev/null
 hdiutil verify "$OUT" 2>&1 | tail -1
+
+# Значок самого файла DMG: в Загрузках и в Finder он выглядит как значок программы, а не как белый диск.
+if [ -f "$ICNS" ]; then
+  sips -s format png -Z 1024 "$ICNS" --out "$WORK/DiskImageIcon.png" >/dev/null
+  sips -i "$WORK/DiskImageIcon.png" >/dev/null
+  xcrun DeRez -only icns "$WORK/DiskImageIcon.png" > "$WORK/DiskImageIcon.rsrc"
+  xcrun Rez -append "$WORK/DiskImageIcon.rsrc" -o "$OUT"
+  xcrun SetFile -a C "$OUT"
+fi
 
 # Проверка: программа внутри совпадает с исходной
 MNT="$WORK/check"; mkdir "$MNT"

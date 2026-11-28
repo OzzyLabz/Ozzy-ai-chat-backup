@@ -6,6 +6,38 @@
     <description>AI Chat Backup updates</description>
     <language>en</language>
     <item>
+      <title>2.1</title>
+      <pubDate>Sat, 28 Nov 2026 14:51:23 +0000</pubDate>
+      <sparkle:version>210</sparkle:version>
+      <sparkle:shortVersionString>2.1</sparkle:shortVersionString>
+      <sparkle:minimumSystemVersion>13.0</sparkle:minimumSystemVersion>
+      <description><![CDATA[
+<ul>
+<li lang="ru">Служебные ветки Codex (подагенты и проверки) больше не попадают в архив</li>
+<li lang="ru">Язык служебных слов в архиве определяется по самим файлам и чинится сам</li>
+<li lang="ru">Защита от повторов: при потере файла состояния архив больше не дублируется</li>
+<li lang="ru">Кнопка «Понятно» у предупреждений: прячет его до следующей новой проблемы</li>
+<li lang="en">Codex helper threads (subagents and reviews) no longer end up in the archive</li>
+<li lang="en">The language of the fixed words in the archive is detected from the files themselves and repaired</li>
+<li lang="en">No more duplicates: losing the state file no longer copies the whole archive again</li>
+<li lang="en">“Got it” button on warnings: hides it until a different problem shows up</li>
+<li lang="zh">Codex 的辅助会话（子智能体和审查）不再写入备份</li>
+<li lang="zh">备份中固定词语的语言会根据文件本身识别并自动修正</li>
+<li lang="zh">不再重复：状态文件丢失后不会再整份复制备份</li>
+<li lang="zh">警告上的“明白了”按钮：在出现其他问题之前先隐藏它</li>
+<li lang="ja">Codex の補助スレッド（サブエージェントとレビュー）はアーカイブに入りません</li>
+<li lang="ja">アーカイブ内の定型語の言語をファイル自体から判別し、自動で直します</li>
+<li lang="ja">重複を防止：状態ファイルが失われてもアーカイブ全体が複製されません</li>
+<li lang="ja">警告の「了解」ボタン：別の問題が出るまで非表示にします</li>
+<li lang="hi">Codex की सहायक शाखाएँ (सबएजेंट और समीक्षाएँ) अब बैकअप में नहीं जातीं</li>
+<li lang="hi">बैकअप में तय शब्दों की भाषा फ़ाइलों से ही पहचानी और स्वयं ठीक की जाती है</li>
+<li lang="hi">दोहराव से बचाव: स्टेट फ़ाइल खोने पर पूरा बैकअप फिर से कॉपी नहीं होता</li>
+<li lang="hi">चेतावनी पर “समझ गया” बटन: अगली नई समस्या तक उसे छिपा देता है</li>
+</ul>
+]]></description>
+      <enclosure url="https://github.com/OzzyLabz/Ozzy-ai-chat-backup/releases/download/v2.1/Ozzy-AI-Chat-Backup.dmg" sparkle:edSignature="yBjlYLjl6cfMzhcCLU8c13pNoFec+rDmZsDbquBfKivGwBvW4ywDOVXYvxM1zKEzSn2Lq2Q2jlyDjedv+4zoDA==" length="12830280" type="application/octet-stream"/>
+    </item>
+    <item>
       <title>2.0</title>
       <pubDate>Tue, 10 Nov 2026 11:41:04 +0000</pubDate>
       <sparkle:version>200</sparkle:version>

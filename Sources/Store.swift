@@ -165,6 +165,7 @@ struct AppConfig: Codable, Equatable {
     var kitPaths: [String: String] = [:]   // агент → своя папка (если стоит в необычном месте)
     var kitOff: [String] = []              // выключенные агенты
     var kitOwn: [MDFolder] = []            // свои папки (например, AI-Memory) — копируются целиком
+    var dismissed: String?                 // подпись предупреждения, которое человек прочитал и принял
     var archiveLang: String?               // язык служебных слов в уже сохранённых файлах (нет — русский, как в 1.0)
     var updateMode = "notify"        // auto — проверять и ставить сами, notify — проверять и сообщать, off — не проверять
 
@@ -203,6 +204,7 @@ struct AppConfig: Codable, Equatable {
         kitPaths = try c.decodeIfPresent([String: String].self, forKey: .kitPaths) ?? [:]
         kitOff = try c.decodeIfPresent([String].self, forKey: .kitOff) ?? []
         kitOwn = try c.decodeIfPresent([MDFolder].self, forKey: .kitOwn) ?? []
+        dismissed = try c.decodeIfPresent(String.self, forKey: .dismissed)
         archiveLang = try c.decodeIfPresent(String.self, forKey: .archiveLang)
         updateMode = try c.decodeIfPresent(String.self, forKey: .updateMode) ?? d.updateMode
     }
@@ -376,6 +378,14 @@ struct AppStatus: Codable {
 
     static func load() -> AppStatus { JSONFile.load(AppStatus.self, from: Paths.status) ?? AppStatus() }
     func save() { JSONFile.save(self, to: Paths.status) }
+
+    // Короткая подпись проблемы: по ней видно, та же она или уже другая.
+    var problemKey: String? {
+        guard level == .warn || level == .err else { return nil }
+        let parts = sources.filter { $0.level == .warn || $0.level == .err }
+            .map { ($0.kind ?? $0.name) + ":" + ($0.msgs ?? []).map(\.k).joined(separator: "|") }
+        return parts.isEmpty ? level.rawValue : parts.sorted().joined(separator: "·")
+    }
 
     var headline: String {
         switch level {

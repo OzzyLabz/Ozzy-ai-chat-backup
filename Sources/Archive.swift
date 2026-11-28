@@ -64,6 +64,7 @@ final class Exporter {
         if state.archivePath != archive.path {
             state = ArchiveState(sessions: [:], archivePath: archive.path)
         }
+        restoreFromArchive()
 
         var sources: [SourceStatus] = []
         for kind in SourceKind.allCases where config.enabled(kind) {
@@ -112,6 +113,36 @@ final class Exporter {
         try? h.close()
     }
 
+    // Если запись о сохранённом потерялась (файл состояния удалён, архив перенесли или папку выбрали заново),
+    // восстанавливаем соответствие по самому архиву — по номеру сессии в начале файла.
+    // Без этого программа завела бы вторые копии всех разговоров: «Название (2).md».
+    private func restoreFromArchive() {
+        let known = Set(state.sessions.values.map(\.file))
+        let srcKey = AW.w("источник") + ": ", idKey = AW.w("сессия") + ": "
+        let root = archive.resolvingSymlinksInPath()
+        guard let e = fm.enumerator(at: root, includingPropertiesForKeys: nil, options: [.skipsHiddenFiles]) else { return }
+        var added = 0
+        for case let u as URL in e where u.pathExtension.lowercased() == "md" {
+            let rel = relative(u, to: root)
+            if known.contains(rel) { continue }
+            guard let text = try? String(contentsOf: u, encoding: .utf8) else { continue }
+            var source: String?, id: String?, turns = 0
+            for line in text.split(separator: "\n", omittingEmptySubsequences: false) {
+                if line.hasPrefix(srcKey) { source = String(line.dropFirst(srcKey.count)).trimmingCharacters(in: .whitespaces) }
+                else if line.hasPrefix(idKey) { id = String(line.dropFirst(idKey.count)).trimmingCharacters(in: .whitespaces) }
+                else if line.hasPrefix("### ") { turns += 1 }
+            }
+            guard let source, let id, !id.isEmpty,
+                  let kind = SourceKind.allCases.first(where: { $0.title == source }) else { continue }
+            let key = kind.rawValue + ":" + id
+            if state.sessions[key] != nil { continue }
+            // sourceSize = -1: исходник будет прочитан заново, и в файл допишется только то, чего в нём нет.
+            state.sessions[key] = SessionRecord(file: rel, written: turns, sourceSize: -1, sourceModified: 0)
+            added += 1
+        }
+        if added > 0 { state.save() }
+    }
+
     private func unchanged(_ key: String, size: Int64, mod: Double) -> Bool {
         guard let r = state.sessions[key], r.sourceSize == size, r.sourceModified == mod else { return false }
         return fm.fileExists(atPath: archive.appendingPathComponent(r.file).path)
@@ -137,6 +168,8 @@ final class Exporter {
             else if unchanged(ref.key, size: ref.size, mod: ref.mod) { readable += 1; continue }
             // Непрочитанное не записывается в состояние — при следующем сохранении программа попробует снова.
             guard let s = ref.load() else { problems.append(Msg("не прочитано: %@", [ref.label])); continue }
+            // Служебная ветка подагента — не разговор с человеком, в архив не идёт и ошибкой не считается.
+            if s.helper { empty += 1; continue }
             if s.turns.isEmpty {
                 // Пустая сессия (открыли и ничего не написали) — не ошибка.
                 if s.messageLines > 0 { problems.append(Msg("не извлечён текст: %@", [ref.label])) } else { empty += 1 }
@@ -355,6 +388,7 @@ final class Exporter {
             var ok = 0, simple = 0, failed = 0, empty = 0
             for ref in scan.refs.prefix(400) {
                 guard let s = ref.load() else { failed += 1; continue }
+                if s.helper { empty += 1; continue }
                 if s.turns.isEmpty { if s.messageLines > 0 { failed += 1 } else { empty += 1 } } else if s.fallback { simple += 1 } else { ok += 1 }
             }
             let total = min(scan.refs.count, 400) - empty

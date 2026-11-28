@@ -33,13 +33,32 @@ enum ArchiveLang {
     static let fm = FileManager.default
 
     // Язык, на котором написаны служебные слова (у версии 1.0 — русский). Вернёт новый язык, если что-то переписывалось.
+    // Сначала смотрим на сами файлы: если запись в настройках потерялась или смена языка прервалась,
+    // программа всё равно увидит настоящий язык архива и доведёт перевод до конца.
     @discardableResult
     static func ensure(_ config: AppConfig) -> String? {
-        let from = config.archiveLang ?? "ru"
         let to = Lang.code
+        let from = detect(config.archiveURL) ?? config.archiveLang ?? "ru"
         guard from != to else { return nil }
         migrate(config, from: from, to: to)
         return to
+    }
+
+    // Язык архива по первому файлу переписки: ключ в начале файла — это слово «источник» на одном из языков.
+    static func detect(_ archive: URL) -> String? {
+        guard let e = fm.enumerator(at: archive, includingPropertiesForKeys: nil, options: [.skipsHiddenFiles]) else { return nil }
+        var seen = 0
+        for case let u as URL in e where u.pathExtension.lowercased() == "md" {
+            guard let h = try? FileHandle(forReadingFrom: u) else { continue }
+            let head = String(data: h.readData(ofLength: 256), encoding: .utf8) ?? ""
+            try? h.close()
+            guard let line = head.split(separator: "\n", omittingEmptySubsequences: false).dropFirst().first,
+                  let key = line.split(separator: ":", maxSplits: 1).first else { continue }
+            for lang in Lang.all where AW.w("источник", lang: lang) == String(key) { return lang }
+            seen += 1
+            if seen > 20 { break }   // дальше не ищем: похоже, файлы не наши
+        }
+        return nil
     }
 
     static func migrate(_ config: AppConfig, from: String, to: String) {

@@ -313,6 +313,7 @@ func fixTitle(_ a: FixAction) -> String {
     case .author: return tr("Написать автору")
     case .check: return tr("Проверить формат")
     case .path: return tr("Изменить путь…")
+    case .ok: return tr("Понятно")
     }
 }
 
@@ -325,6 +326,7 @@ extension ViewModel {
         case .author: writeAuthor(about: about)
         case .check: checkFormat()
         case .path: if let a = agents.first(where: { tr($0.name) == about || about.contains(tr($0.name)) }) { kitChangePath(a) } else { kitAddProgram() }
+        case .ok: dismissProblem()
         }
     }
 }

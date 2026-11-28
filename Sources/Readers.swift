@@ -133,6 +133,8 @@ enum CodexScan {
         for (id, entry) in byID {
             let (c, size, mod) = entry
             if c.compressed && !hasZstd { skippedZst += 1; continue }
+            // Ветка подагента — служебная, в архив не идёт (сжатые отсеиваются после распаковки, в CodexReader.parse).
+            if !c.compressed && CodexReader.isHelperFile(c.url) { continue }
             scan.refs.append(SessionRef(key: "codex:" + id, size: size, mod: mod, label: c.url.lastPathComponent) {
                 var url = c.url
                 if c.compressed {
@@ -168,6 +170,9 @@ enum CodexScan {
         for r in stamps {
             guard let id = r["thread_id"] as? String, byID[id] == nil else { continue }
             let m = meta[id] ?? [:]
+            // В базе служебная ветка видна по виду разговора или по родителю.
+            if let kind = m["thread_source"] as? String, CodexReader.helperSources.contains(kind) { continue }
+            if m["attached_thread_parent_id"] is String { continue }
             let updated = max(num(r["m"]), num(m["updated_at_ms"]), num(m["updated_at"]) * 1000) / 1000
             scan.refs.append(SessionRef(key: "codex:" + id, size: Int64(num(r["c"])), mod: updated, label: "база: \(id)") {
                 var s = ParsedSession(id: id)

@@ -87,8 +87,13 @@ enum Headless {
             print(tr("Навыки и MCP") + ": " + (st.history.first.map { $0.shown } ?? ""))
         }
         if auto { ExportReminder.checkAndNotify() }
-        if auto, config.notify, result.status.level == .warn || result.status.level == .err {
-            let what = advice(for: result.status)?.what ?? result.message
+        if result.status.level == .ok, config.dismissed != nil {
+            // Сохранение прошло чисто — прежнее «Понятно» больше не нужно: новая такая же беда покажется снова.
+            var saved = AppConfig.load(); saved.dismissed = nil; saved.save()
+        }
+        if auto, config.notify, result.status.level == .warn || result.status.level == .err,
+           advice(for: result.status, dismissed: config.dismissed) != nil {
+            let what = advice(for: result.status, dismissed: config.dismissed)?.what ?? result.message
             Notifier.post(tr("Бэкап ИИ") + " — \(result.status.headline.lowercased())", what + tr(" Нажмите, чтобы узнать, что делать."))
         }
     }
@@ -419,6 +424,7 @@ final class ViewModel: ObservableObject {
     @Published var config = AppConfig.load()
     @Published var status = AppStatus.load() {
         didSet { if (advice(for: oldValue) == nil) != (advice(for: status) == nil) { onResize?() } }
+        // примечание: кнопка «Понятно» вызывает onResize сама
     }
     @Published var expanded = false
     @Published var busy = false
@@ -539,6 +545,7 @@ final class ViewModel: ObservableObject {
             DispatchQueue.main.async {
                 self.busy = false
                 self.status = r.status
+                if r.status.level == .ok, self.config.dismissed != nil { self.update { $0.dismissed = nil } }
                 if r.message == "Сохранение уже идёт" { self.alert(tr("Сохранение уже идёт"), tr("Подождите, пока закончится текущее сохранение.")) }
             }
         }
@@ -764,6 +771,18 @@ final class ViewModel: ObservableObject {
         if let url = c.url { NSWorkspace.shared.open(url) }
     }
 
+    // Предупреждение, которое ещё не принято человеком. Принятое не показываем, но в карточках программ оно видно.
+    var problem: Advice? { advice(for: status, dismissed: config.dismissed) }
+    // Вид после «Понятно»: заголовок и свечение спокойные, хотя в журнале и карточках пометка осталась.
+    var levelShown: Level { problem == nil && (status.level == .warn || status.level == .err) ? .ok : status.level }
+    var headlineShown: String { problem == nil && (status.level == .warn || status.level == .err) ? tr("Всё в порядке") : status.headline }
+
+    func dismissProblem() {
+        guard let key = status.problemKey else { return }
+        update { $0.dismissed = key }
+        onResize?()
+    }
+
     // Программы, которые нашлись на этом Mac (или уже что-то сохранили) — для карточек.
     var visibleSources: [SourceStatus] {
         status.sources.filter { $0.kind != "mirror" && (($0.found == true && $0.level != .none) || $0.sessions > 0) }
@@ -918,7 +937,7 @@ extension String {
 
 // MARK: - Что случилось и что делать
 
-enum FixAction { case save, folder, journal, author, check, path }
+enum FixAction { case save, folder, journal, author, check, path, ok }
 
 struct Advice {
     var what: String
@@ -927,8 +946,10 @@ struct Advice {
 }
 
 // Переводит запись о проблеме в понятное объяснение. Набор известных случаев — по тексту, который пишет Exporter.
-func advice(for status: AppStatus) -> Advice? {
+func advice(for status: AppStatus, dismissed: String? = AppConfig.load().dismissed) -> Advice? {
     guard status.level == .warn || status.level == .err else { return nil }
+    // Человек уже прочитал это предупреждение и нажал «Понятно» — не показываем, пока не появится другое.
+    if let key = status.problemKey, key == dismissed { return nil }
     let summary = status.history.first?.summary ?? ""
     let source = status.sources.first { $0.level == .err || $0.level == .warn }?.name ?? tr("Claude Code или Codex")
     if summary.contains("Нет доступа к папке архива") {
@@ -999,7 +1020,7 @@ struct ProblemCard: View {
             Text(tr("Что делать")).font(.bellota(17)).padding(.top, 4)
             Text(advice.todo).font(.bellota(15, bold: false)).foregroundColor(Palette.dim).fixedSize(horizontal: false, vertical: true)
             HStack(spacing: 10) {
-                ForEach(advice.actions, id: \.self) { a in
+                ForEach(advice.actions + [.ok], id: \.self) { a in
                     Button(title(a)) { run(a) }.buttonStyle(GlassButtonStyle(accent: a == .save, height: 34))
                 }
             }
@@ -1020,6 +1041,7 @@ struct ProblemCard: View {
         case .author: return tr("Написать автору")
         case .check: return tr("Проверить формат")
         case .path: return tr("Изменить путь…")
+        case .ok: return tr("Понятно")
         }
     }
 
@@ -1031,6 +1053,7 @@ struct ProblemCard: View {
         case .author: vm.writeAuthor(about: advice.what)
         case .check: vm.checkFormat()
         case .path: vm.demoOnly(tr("Изменить путь…"))
+        case .ok: vm.dismissProblem()
         }
     }
 }
@@ -1094,7 +1117,7 @@ struct CompactView: View {
     }
 
     var glow: Color {
-        switch vm.status.level {
+        switch vm.levelShown {
         case .warn: return Palette.warn
         case .err: return Palette.err
         default: return Palette.purple
@@ -1106,14 +1129,14 @@ struct CompactView: View {
             Image(nsImage: resourceImage("mascot"))
                 .resizable().frame(width: 120, height: 120).clipShape(Circle())
                 .shadow(color: glow.opacity(0.6), radius: 18)
-                .padding(.top, advice(for: vm.status) == nil ? 52 : 40)
-            Text(vm.status.headline).font(.bellota(28)).padding(.top, 14)
+                .padding(.top, vm.problem == nil ? 52 : 40)
+            Text(vm.headlineShown).font(.bellota(28)).padding(.top, 14)
             Text(vm.lastRunText).font(.bellota(15, bold: false)).foregroundColor(Palette.dim).padding(.top, 4)
             if vm.updateAvailable {
                 LinkButton(title: trf("Доступна версия %@ ›", vm.updateVersion)) { vm.expanded = true; vm.onResize?() }
                     .font(.bellota(14, bold: false)).padding(.top, 6)
             }
-            if let a = advice(for: vm.status) {
+            if let a = vm.problem {
                 Text(a.what + tr(" Что делать — в подробностях."))
                     .font(.bellota(14, bold: false)).foregroundColor(Palette.level(vm.status.level))
                     .multilineTextAlignment(.center).lineLimit(3).padding(.horizontal, 30).padding(.top, 8)
@@ -1454,7 +1477,7 @@ struct DetailView: View {
             }
             .padding(.top, 16)
 
-            if let a = advice(for: vm.status) {
+            if let a = vm.problem {
                 ProblemCard(vm: vm, advice: a).padding(.top, 16)
             } else {
             Text(tr("ПОСЛЕДНИЕ СОХРАНЕНИЯ")).font(.bellota(14, bold: false)).tracking(1.2).foregroundColor(Palette.dim)
