@@ -9,8 +9,9 @@ enum Role { case user, assistant }
 struct Turn {
     var role: Role
     var date: Date?
-    var text: String
+    var parts: [String]       // сообщения, из которых сложилась реплика: программа дописывает и сверяет их по отдельности
     var alts: [String] = []   // другие варианты (ветки) этого сообщения
+    var text: String { parts.joined(separator: "\n\n") }
 }
 
 struct ParsedSession {
@@ -30,11 +31,11 @@ struct ParsedSession {
         guard !clean.isEmpty || !alts.isEmpty else { return }
         if start == nil { start = date }
         if var last = turns.last, last.role == role {
-            if !clean.isEmpty { last.text += (last.text.isEmpty ? "" : "\n\n") + clean }
+            if !clean.isEmpty { last.parts.append(clean) }
             last.alts += alts
             turns[turns.count - 1] = last
         } else {
-            turns.append(Turn(role: role, date: date, text: clean, alts: alts))
+            turns.append(Turn(role: role, date: date, parts: clean.isEmpty ? [] : [clean], alts: alts))
         }
     }
 }
@@ -174,26 +175,41 @@ enum Fmt {
 }
 
 // Построчное чтение больших файлов без загрузки целиком в память.
+// Строки и пометки ищут системные memchr и memmem: переписки бывают по сотне мегабайт.
 func forEachLine(_ url: URL, markers: [Data], _ body: (Data, Bool) -> Void) {
     guard let handle = try? FileHandle(forReadingFrom: url) else { return }
     defer { try? handle.close() }
-    var buffer = Data()
-    func emit(_ line: Data, last: Bool) {
-        guard !line.isEmpty else { return }
-        if markers.isEmpty || markers.contains(where: { line.range(of: $0) != nil }) { body(line, last) }
+    let needles = markers.map { [UInt8]($0) }
+    func emit(_ line: UnsafeRawBufferPointer, last: Bool) {
+        guard let base = line.baseAddress, line.count > 0 else { return }
+        if needles.isEmpty || needles.contains(where: { memmem(base, line.count, $0, $0.count) != nil }) { body(Data(line), last) }
     }
-    while true {
-        let chunk = handle.readData(ofLength: 1 << 20)
-        if chunk.isEmpty { break }
-        buffer.append(chunk)
-        var start = buffer.startIndex
-        while let nl = buffer[start...].firstIndex(of: 0x0A) {
-            emit(buffer.subdata(in: start..<nl), last: false)
-            start = buffer.index(after: nl)
+    var tail = Data()    // начало строки, которая не поместилась в прочитанный кусок
+    var done = false
+    while !done {
+        autoreleasepool {
+            let chunk = handle.readData(ofLength: 1 << 20)
+            if chunk.isEmpty { done = true; return }
+            chunk.withUnsafeBytes { (raw: UnsafeRawBufferPointer) in
+                guard let base = raw.baseAddress else { return }
+                var start = 0
+                while start < raw.count, let hit = memchr(base + start, 0x0A, raw.count - start) {
+                    let nl = base.distance(to: UnsafeRawPointer(hit))
+                    let piece = UnsafeRawBufferPointer(rebasing: raw[start..<nl])
+                    if tail.isEmpty {
+                        emit(piece, last: false)
+                    } else {
+                        tail.append(contentsOf: piece)
+                        tail.withUnsafeBytes { emit($0, last: false) }
+                        tail = Data()
+                    }
+                    start = nl + 1
+                }
+                if start < raw.count { tail.append(contentsOf: raw[start...]) }
+            }
         }
-        buffer = buffer.subdata(in: start..<buffer.endIndex)
     }
-    emit(buffer, last: true)
+    tail.withUnsafeBytes { emit($0, last: true) }
 }
 
 func jsonObject(_ line: Data) -> [String: Any]? {
@@ -293,10 +309,58 @@ enum Generic {
     }
 }
 
+// MARK: - Вопросы-карточки и планы
+//
+// Модель может спросить карточкой с вариантами или показать план. В файлах это вызов инструмента, а не сообщение,
+// но для человека — часть разговора: вопрос с вариантами пишем от модели, ответ — от человека.
+enum Cards {
+    static func isQuestion(_ tool: String) -> Bool { ["askuserquestion", "ask_user_question", "request_user_input"].contains(tool.lowercased()) }
+    static func isPlan(_ tool: String) -> Bool { ["exitplanmode", "exit_plan_mode"].contains(tool.lowercased()) }
+
+    static func questions(_ input: [String: Any]?) -> [[String: Any]] { input?["questions"] as? [[String: Any]] ?? [] }
+
+    private static func clean(_ v: Any?) -> String { (v as? String ?? "").trimmingCharacters(in: .whitespacesAndNewlines) }
+
+    static func asked(_ questions: [[String: Any]]) -> String {
+        questions.compactMap { q -> String? in
+            let text = clean(q["question"])
+            guard !text.isEmpty else { return nil }
+            let options = (q["options"] as? [[String: Any]] ?? []).map { o in
+                "- " + [clean(o["label"]), clean(o["description"])].filter { !$0.isEmpty }.joined(separator: " — ")
+            }.filter { $0 != "- " }
+            return (["**\(AW.w("Вопрос:"))** \(text)"] + options).joined(separator: "\n")
+        }.joined(separator: "\n\n")
+    }
+
+    // Ответы по порядку вопросов. Один вопрос — только ответ (вопрос стоит прямо над ним), несколько — с вопросом.
+    static func answered(_ questions: [[String: Any]], _ answer: ([String: Any]) -> String?) -> String {
+        questions.compactMap { q -> String? in
+            guard let a = answer(q)?.trimmingCharacters(in: .whitespacesAndNewlines), !a.isEmpty,
+                  !a.hasPrefix("[User did not answer") else { return nil }
+            let line = "**\(AW.w("Ответ:"))** \(a)"
+            return questions.count > 1 ? "**\(AW.w("Вопрос:"))** \(clean(q["question"]))\n" + line : line
+        }.joined(separator: "\n\n")
+    }
+
+    // {"answers": [{"id", "selected": […], "custom"}]} у DSH и {"answers": {"id": {"answers": […]}}} у Codex.
+    static func answered(_ questions: [[String: Any]], json text: String) -> String {
+        guard let data = text.data(using: .utf8), let d = jsonObject(data) else { return "" }
+        var byID: [String: String] = [:]
+        for a in d["answers"] as? [[String: Any]] ?? [] {
+            guard let id = a["id"] as? String else { continue }
+            byID[id] = ((a["selected"] as? [String] ?? []) + [clean(a["custom"])]).filter { !$0.isEmpty }.joined(separator: ", ")
+        }
+        for (id, a) in d["answers"] as? [String: [String: Any]] ?? [:] {
+            byID[id] = (a["answers"] as? [String] ?? []).joined(separator: ", ")
+        }
+        return answered(questions) { ($0["id"] as? String).flatMap { byID[$0] } }
+    }
+}
+
 // MARK: - Claude Code
 
 enum ClaudeReader {
-    static let markers = ["\"type\":\"user\"", "\"type\":\"assistant\"", "custom-title", "\"type\":\"summary\""].map { Data($0.utf8) }
+    static let markers = ["\"type\":\"user\"", "\"type\":\"assistant\"", "custom-title", "\"type\":\"summary\"", "\"queued_command\""].map { Data($0.utf8) }
 
     static func sessionFiles(_ root: URL) -> [URL] {
         let fm = FileManager.default
@@ -312,9 +376,16 @@ enum ClaudeReader {
     static func parse(_ url: URL) -> ParsedSession {
         var s = ParsedSession(id: url.deletingPathExtension().lastPathComponent)
         var summary: String?
+        var cards: [String: [[String: Any]]] = [:]   // вопросы-карточки, на которые ещё нет ответа
+        var seen = Set<String>()                     // номера обычных сообщений человека
         forEachLine(url, markers: markers) { line, last in
             guard let d = jsonObject(line) else { if !last { s.badLines += 1 }; return }
             let type = d["type"] as? String
+            if type == "attachment" {
+                let text = queued(d, seen: seen)
+                if !text.isEmpty { s.messageLines += 1; s.add(.user, text, Fmt.date(d["timestamp"])) }
+                return
+            }
             if type == "custom-title", let t = d["customTitle"] as? String, !t.isEmpty { s.title = t; return }
             if type == "summary", let t = d["summary"] as? String { summary = t; return }
             guard type == "user" || type == "assistant", let message = d["message"] as? [String: Any] else { return }
@@ -324,8 +395,28 @@ enum ClaudeReader {
                 || d["isCompactSummary"] as? Bool == true || d["isApiErrorMessage"] as? Bool == true
                 || d["isVisibleInTranscriptOnly"] as? Bool == true { return }
             if let origin = d["origin"] as? [String: Any], origin["kind"] as? String == "task-notification" { return }
+            if type == "user", let id = d["uuid"] as? String { seen.insert(id) }
+            let date = Fmt.date(d["timestamp"])
             s.messageLines += 1
-            s.add(type == "user" ? .user : .assistant, Fmt.blocks(message["content"], user: type == "user"), Fmt.date(d["timestamp"]))
+            s.add(type == "user" ? .user : .assistant, Fmt.blocks(message["content"], user: type == "user"), date)
+            for case let b as [String: Any] in message["content"] as? [Any] ?? [] {
+                if type == "assistant", b["type"] as? String == "tool_use", let name = b["name"] as? String {
+                    let input = b["input"] as? [String: Any]
+                    if Cards.isQuestion(name) {
+                        let q = Cards.questions(input)
+                        if let id = b["id"] as? String { cards[id] = q }
+                        s.add(.assistant, Cards.asked(q), date)
+                    } else if Cards.isPlan(name) {
+                        s.add(.assistant, input?["plan"] as? String ?? "", date)
+                    }
+                } else if type == "user", b["type"] as? String == "tool_result" {
+                    let text = plain(b["content"])
+                    if let id = b["tool_use_id"] as? String, let q = cards.removeValue(forKey: id) {
+                        s.add(.user, answers(q, text: text, result: d["toolUseResult"] as? [String: Any]), date)
+                    }
+                    s.add(.user, refusal(text), date)
+                }
+            }
         }
         if s.title == nil {
             let side = url.deletingPathExtension().appendingPathComponent("custom-title.json")
@@ -341,10 +432,56 @@ enum ClaudeReader {
     }
 }
 
+extension ClaudeReader {
+    // Сообщение, отправленное, пока модель ещё работала. Claude Code хранит его не как реплику, а как вложение queued_command.
+    // Уведомления о задачах и сообщения других агентов лежат там же — это не слова человека.
+    static func queued(_ d: [String: Any], seen: Set<String>) -> String {
+        guard d["isSidechain"] as? Bool != true, let a = d["attachment"] as? [String: Any],
+              a["type"] as? String == "queued_command", a["isMeta"] as? Bool != true else { return "" }
+        if let mode = a["commandMode"] as? String, mode != "prompt" { return "" }
+        if let origin = a["origin"] as? [String: Any], let kind = origin["kind"] as? String, kind != "human" { return "" }
+        if let id = a["source_uuid"] as? String, seen.contains(id) { return "" }
+        let raw = a["prompt"] is String ? a["prompt"] as! String : plain(a["prompt"])
+        let head = raw.trimmingCharacters(in: .whitespacesAndNewlines)
+        if ["<task-notification", "<agent-message", "<cross-session-message"].contains(where: { head.hasPrefix($0) }) { return "" }
+        return Fmt.blocks(a["prompt"], user: true)
+    }
+
+    static func plain(_ content: Any?) -> String {
+        (content as? String) ?? (content as? [Any] ?? []).compactMap { ($0 as? [String: Any])?["text"] as? String }.joined(separator: "\n")
+    }
+
+    static func answers(_ q: [[String: Any]], text: String, result: [String: Any]?) -> String {
+        if let map = result?["answers"] as? [String: Any] {
+            return Cards.answered(q) { item in
+                let v = map[item["question"] as? String ?? ""]
+                return (v as? String) ?? (v as? [String])?.joined(separator: ", ")
+            }
+        }
+        // Без разобранного ответа остаётся фраза для модели: … "вопрос"="ответ", "вопрос"="ответ". You can now continue…
+        let names = q.map { $0["question"] as? String ?? "" }
+        return Cards.answered(q) { item in
+            guard let start = text.range(of: "\"\(item["question"] as? String ?? "")\"=\"") else { return nil }
+            let rest = text[start.upperBound...]
+            let ends = (names.map { "\", \"\($0)\"=\"" } + ["\". You can now"]).compactMap { rest.range(of: $0)?.lowerBound }
+            return String(rest[..<(ends.min() ?? rest.lastIndex(of: "\"") ?? rest.endIndex)])
+        }
+    }
+
+    // Отказ от действия со словами человека: «…To tell you how to proceed, the user said: <слова>».
+    static func refusal(_ text: String) -> String {
+        guard text.hasPrefix("The user doesn't want to"), let r = text.range(of: "the user said:") else { return "" }
+        var t = String(text[r.upperBound...])
+        if let note = t.range(of: "\n\nNote: The user's next message") { t = String(t[..<note.lowerBound]) }
+        return Fmt.cleanUser(t)
+    }
+}
+
 // MARK: - Codex: файлы сессий
 
 enum CodexReader {
-    static let markers = ["session_meta", "UserMessage", "AgentMessage", "\"user_message\"", "\"agent_message\"", "\"type\":\"message\""].map { Data($0.utf8) }
+    static let markers = ["session_meta", "UserMessage", "AgentMessage", "\"user_message\"", "\"agent_message\"", "\"type\":\"message\"",
+                          "\"request_user_input\"", "\"{\\\"answers\\\"", "\"type\":\"Plan\""].map { Data($0.utf8) }
 
     struct Candidate { var url: URL; var compressed: Bool }
 
@@ -412,6 +549,11 @@ enum CodexReader {
         var metaDate: Date?
         var version: String?
         var helper = false
+        var cards: [String: [[String: Any]]] = [:]
+        // Вопросы-карточки есть при любом виде записи — добавляем во все три варианта разбора.
+        func addAll(_ role: Role, _ text: String, _ date: Date?) {
+            items.add(role, text, date); events.add(role, text, date); raw.add(role, text, date)
+        }
         forEachLine(url, markers: markers) { line, last in
             guard let d = jsonObject(line) else { if !last { raw.badLines += 1 }; return }
             let type = d["type"] as? String
@@ -433,7 +575,19 @@ enum CodexReader {
                 } else if kind == "agentmessage" {
                     items.messageLines += 1
                     items.add(.assistant, (item["text"] as? String) ?? Fmt.blocks(item["content"], user: false), date)
+                } else if kind == "plan" {
+                    items.add(.assistant, item["text"] as? String ?? "", date)
                 }
+            case ("response_item", "function_call"):
+                guard let name = p["name"] as? String, Cards.isQuestion(name), let id = p["call_id"] as? String,
+                      let args = (p["arguments"] as? String)?.data(using: .utf8) else { return }
+                cards[id] = Cards.questions(jsonObject(args))
+            case ("response_item", "function_call_output"):
+                // Вопрос пишем вместе с ответом: в обычном режиме Codex отклоняет такие карточки, и человек их не видит.
+                guard let id = p["call_id"] as? String, let q = cards.removeValue(forKey: id),
+                      let out = p["output"] as? String else { return }
+                let answer = Cards.answered(q, json: out)
+                if !answer.isEmpty { addAll(.assistant, Cards.asked(q), date); addAll(.user, answer, date) }
             case ("event_msg", "user_message"):
                 events.messageLines += 1
                 events.add(.user, Fmt.cleanUser(p["message"] as? String ?? ""), date)

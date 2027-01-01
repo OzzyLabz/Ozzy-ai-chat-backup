@@ -270,15 +270,30 @@ enum Obsidian {
 // MARK: - Состояние уже сохранённых сессий
 
 struct SessionRecord: Codable {
+    // Номер разбора. Меняется, когда программа начинает видеть в исходниках больше текста: после обновления
+    // она один раз перечитывает все переписки и дописывает то, чего в архиве не хватает.
+    static let reader = 2
+
     var file: String          // путь относительно папки архива
     var written: Int          // сколько реплик уже записано
     var sourceSize: Int64
     var sourceModified: Double
+    // С 2.2: сколько сообщений записано, отпечаток их текста и каким разбором. Нет или не совпало —
+    // файл сверяется с исходником целиком. Одного числа реплик мало: последняя реплика может вырасти.
+    var parts: Int?
+    var digest: String?
+    var reader: Int?
+
+    var checked: Bool { digest != nil && reader == SessionRecord.reader }
 }
 
 struct ArchiveState: Codable {
     var sessions: [String: SessionRecord] = [:]
     var archivePath: String?
+    var reader: Int?          // каким разбором архив сверен целиком (нет — версией до 2.2)
+
+    // Программа обновилась и видит в исходниках больше — архив нужно один раз сверить, не дожидаясь расписания.
+    var needsCheck: Bool { !sessions.isEmpty && (reader ?? 1) < SessionRecord.reader }
 
     static func load() -> ArchiveState { JSONFile.load(ArchiveState.self, from: Paths.state) ?? ArchiveState() }
     func save() { JSONFile.save(self, to: Paths.state) }
@@ -300,13 +315,14 @@ enum Level: String, Codable {
 }
 
 enum Trigger: String, Codable {
-    case manual, schedule, login
+    case manual, schedule, login, update
 
     var title: String {
         switch self {
         case .manual: return tr("вручную")
         case .schedule: return tr("по расписанию")
         case .login: return tr("при входе / после сна")
+        case .update: return tr("после обновления")
         }
     }
 }

@@ -176,7 +176,7 @@ enum CodexScan {
             let updated = max(num(r["m"]), num(m["updated_at_ms"]), num(m["updated_at"]) * 1000) / 1000
             scan.refs.append(SessionRef(key: "codex:" + id, size: Int64(num(r["c"])), mod: updated, label: "база: \(id)") {
                 var s = ParsedSession(id: id)
-                let items = hist.rows("select item_type, item_json, \(timeCol) as t from thread_items where thread_id = ? and item_type in ('userMessage', 'agentMessage') order by \(order)", [id]) ?? []
+                let items = hist.rows("select item_type, item_json, \(timeCol) as t from thread_items where thread_id = ? and item_type in ('userMessage', 'agentMessage', 'plan') order by \(order)", [id]) ?? []
                 for it in items {
                     guard let json = (it["item_json"] as? String)?.data(using: .utf8), let d = jsonObject(json) else { s.badLines += 1; continue }
                     s.messageLines += 1
@@ -255,6 +255,7 @@ enum DSHScan {
     // Записи узнаём по окончанию типа (…user/message, …assistant/message) — так новые версии формата продолжают читаться.
     static func parse(_ url: URL, id: String) -> ParsedSession {
         var s = ParsedSession(id: id)
+        var cards: [String: [[String: Any]]] = [:]   // вопросы-карточки, на которые ещё нет ответа
         forEachLine(url, markers: []) { line, last in
             guard let d = jsonObject(line) else { if !last { s.badLines += 1 }; return }
             let type = (d["type"] as? String ?? "").lowercased()
@@ -276,6 +277,15 @@ enum DSHScan {
                 s.messageLines += 1
                 let msg = data["message"] as? [String: Any]
                 s.add(.assistant, Fmt.blocks(msg?["content"] ?? data["content"], user: false), date)
+            } else if type.hasSuffix("tool/call"), let name = data["name"] as? String, Cards.isQuestion(name) || Cards.isPlan(name) {
+                let input = (data["arguments"] as? [String: Any]) ?? (data["arguments"] as? String)?.data(using: .utf8).flatMap { jsonObject($0) }
+                if Cards.isPlan(name) { s.add(.assistant, input?["plan"] as? String ?? "", date); return }
+                let q = Cards.questions(input)
+                if let id = data["callId"] as? String { cards[id] = q }
+                s.add(.assistant, Cards.asked(q), date)
+            } else if type.hasSuffix("tool/result"), let msg = data["message"] as? [String: Any],
+                      let id = msg["toolCallId"] as? String, let q = cards.removeValue(forKey: id) {
+                s.add(.user, Cards.answered(q, json: ClaudeReader.plain(msg["content"])), date)
             }
         }
         if s.turns.isEmpty {

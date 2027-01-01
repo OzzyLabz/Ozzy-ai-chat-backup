@@ -431,5 +431,10 @@
  "формат понятен": "format OK",
  "История ИИ": "AI chat history",
  "Ключи в ней скрываются по настройке «Ключи и пароли в конфигах». Пароль, записанный обычными словами, программа не узнает.": "Keys in it are hidden according to the “Keys and passwords in configs” setting. A password written in plain words won’t be recognized.",
- "выключено в программе — копия сохранена, но не обновляется": "turned off in the app — the copy is kept but no longer updated"
+ "выключено в программе — копия сохранена, но не обновляется": "turned off in the app — the copy is kept but no longer updated",
+ "возвращён пропущенный текст, переписок: %@": "missing text restored, chats: %@",
+ "не записано в архив: %@": "not written to the archive: %@",
+ "после обновления": "after the update",
+ "Часть текста не записалась в архив. В исходных переписках он цел — программа пробует снова при каждом сохранении.": "Some text was not written to the archive. It is safe in the original chats, and the app tries again at every save.",
+ "Проверьте, что на диске есть место и файлы архива не защищены от изменений. Затем нажмите «Сохранить снова».": "Check that the disk has free space and the archive files are not write-protected. Then click “Save again”."
 }

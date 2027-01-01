@@ -535,18 +535,24 @@ final class ViewModel: ObservableObject {
         return "\(whenText(r.date).capitalizedFirst) · \(r.trigger.title)"
     }
 
-    func saveNow() {
+    // После обновления программа сама сверяет архив с исходниками и возвращает пропущенное.
+    func checkAfterUpdate() {
+        guard !Build.demo, config.setupDone, config.autoEnabled, ArchiveState.load().needsCheck else { return }
+        saveNow(trigger: .update)
+    }
+
+    func saveNow(trigger: Trigger = .manual) {
         if Build.demo { demoOnly(tr("Сохранить сейчас")); return }
         guard !busy else { return }
         busy = true
         let c = config
         DispatchQueue.global(qos: .userInitiated).async {
-            let r = Exporter(config: c, trigger: .manual).run()
+            let r = Exporter(config: c, trigger: trigger).run()
             DispatchQueue.main.async {
                 self.busy = false
                 self.status = r.status
                 if r.status.level == .ok, self.config.dismissed != nil { self.update { $0.dismissed = nil } }
-                if r.message == "Сохранение уже идёт" { self.alert(tr("Сохранение уже идёт"), tr("Подождите, пока закончится текущее сохранение.")) }
+                if r.message == "Сохранение уже идёт", trigger == .manual { self.alert(tr("Сохранение уже идёт"), tr("Подождите, пока закончится текущее сохранение.")) }
             }
         }
     }
@@ -956,6 +962,11 @@ func advice(for status: AppStatus, dismissed: String? = AppConfig.load().dismiss
         return Advice(what: tr("Программа не смогла записать файлы в папку архива."),
                       todo: tr("Проверьте, что папка существует и диск подключён. Если macOS спрашивала доступ к «Документам» — разрешите: Системные настройки → Конфиденциальность и безопасность → Файлы и папки → «Бэкап ИИ». Или выберите другую папку."),
                       actions: [.folder, .save])
+    }
+    if summary.contains("не записано в архив") {
+        return Advice(what: tr("Часть текста не записалась в архив. В исходных переписках он цел — программа пробует снова при каждом сохранении."),
+                      todo: tr("Проверьте, что на диске есть место и файлы архива не защищены от изменений. Затем нажмите «Сохранить снова»."),
+                      actions: [.save, .journal, .author])
     }
     if summary.contains("формат не понятен") {
         return Advice(what: trf("%@ изменил формат файлов переписок — скорее всего, после обновления. Уже сохранённый архив цел, но новые переписки не сохраняются.", source),
@@ -1710,8 +1721,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
         if !Build.demo {
             let c = vm.config
             DispatchQueue.global(qos: .utility).async {
-                guard let lang = ArchiveLang.ensure(c) else { return }
-                DispatchQueue.main.async { self.vm.update { $0.archiveLang = lang } }
+                let lang = ArchiveLang.ensure(c)
+                DispatchQueue.main.async {
+                    if let lang { self.vm.update { $0.archiveLang = lang } }
+                    self.vm.checkAfterUpdate()
+                }
             }
         }
         let config = vm.config
