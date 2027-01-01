@@ -6,6 +6,38 @@
     <description>AI Chat Backup updates</description>
     <language>en</language>
     <item>
+      <title>2.2</title>
+      <pubDate>Fri, 01 Jan 2027 18:50:45 +0000</pubDate>
+      <sparkle:version>220</sparkle:version>
+      <sparkle:shortVersionString>2.2</sparkle:shortVersionString>
+      <sparkle:minimumSystemVersion>13.0</sparkle:minimumSystemVersion>
+      <description><![CDATA[
+<ul>
+<li lang="ru">Переписки сохраняются целиком: раньше терялось продолжение ответа, если сохранение прошло посреди него</li>
+<li lang="ru">В архив попадают сообщения, отправленные во время работы ИИ, твои ответы на его вопросы и планы</li>
+<li lang="ru">После обновления программа сама сверит весь архив с исходными переписками и вернёт пропущенное</li>
+<li lang="ru">«Проверить формат» сверяет текст архива целиком; если файл не записался — программа предупредит и повторит</li>
+<li lang="en">Chats are saved in full: the rest of a reply used to be lost if a save happened in the middle of it</li>
+<li lang="en">The archive now includes messages sent while the AI was working, your answers to its questions, and plans</li>
+<li lang="en">After the update the app compares the whole archive with the original chats and restores what was missing</li>
+<li lang="en">“Check format” now compares the whole text of the archive; if a file can’t be written, the app warns you and tries again</li>
+<li lang="zh">对话完整保存：以前如果在回答进行到一半时保存，后面的内容会丢失</li>
+<li lang="zh">备份现在包含 AI 工作期间发送的消息、你对它提问的回答以及计划</li>
+<li lang="zh">更新后，程序会自动将整个备份与原始对话核对，并补回缺失的内容</li>
+<li lang="zh">“检查格式”现在会核对备份的全部文字；如果文件无法写入，程序会提醒并重试</li>
+<li lang="ja">会話を最後まで保存：以前は回答の途中で保存すると、続きが失われることがありました</li>
+<li lang="ja">AI の作業中に送ったメッセージ、質問への回答、プランもアーカイブに入ります</li>
+<li lang="ja">アップデート後、アーカイブ全体を元の会話と自動で照合し、抜けていた部分を戻します</li>
+<li lang="ja">「形式を確認」はアーカイブの全文を照合します。書き込めないファイルがあれば警告し、再試行します</li>
+<li lang="hi">बातचीत पूरी सहेजी जाती है: पहले उत्तर के बीच में सहेजने पर उसका बाकी हिस्सा छूट जाता था</li>
+<li lang="hi">एआई के काम करते समय भेजे गए संदेश, उसके सवालों पर आपके जवाब और योजनाएँ भी अब बैकअप में हैं</li>
+<li lang="hi">अपडेट के बाद ऐप खुद पूरे बैकअप को मूल बातचीत से मिलाता है और छूटा हुआ वापस लाता है</li>
+<li lang="hi">“फ़ॉर्मैट जाँचें” अब बैकअप का पूरा टेक्स्ट मिलाता है; फ़ाइल न लिखी जा सके तो ऐप चेतावनी देता है और फिर कोशिश करता है</li>
+</ul>
+]]></description>
+      <enclosure url="https://github.com/OzzyLabz/Ozzy-ai-chat-backup/releases/download/v2.2/Ozzy-AI-Chat-Backup.dmg" sparkle:edSignature="Ao5EqXF5bneiXVsC3hfy0gvBCEHKysopyGM2sORW5Ar79Y1YDlBsi4f338VNbGEodvfza5x9ldpWk6rfse8dCA==" length="14973902" type="application/octet-stream"/>
+    </item>
+    <item>
       <title>2.1</title>
       <pubDate>Sat, 28 Nov 2026 14:51:23 +0000</pubDate>
       <sparkle:version>210</sparkle:version>
