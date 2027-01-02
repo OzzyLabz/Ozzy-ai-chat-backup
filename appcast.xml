@@ -6,6 +6,33 @@
     <description>AI Chat Backup updates</description>
     <language>en</language>
     <item>
+      <title>2.3</title>
+      <pubDate>Sat, 02 Jan 2027 09:45:16 +0000</pubDate>
+      <sparkle:version>230</sparkle:version>
+      <sparkle:shortVersionString>2.3</sparkle:shortVersionString>
+      <sparkle:minimumSystemVersion>13.0</sparkle:minimumSystemVersion>
+      <description><![CDATA[
+<ul>
+<li lang="ru">Автосохранение снова работает: после обновления поверх старой версии macOS могла не запускать программу по расписанию</li>
+<li lang="ru">Расписание создаётся заново при каждом открытии программы, и следующие обновления его не ломают</li>
+<li lang="ru">Если сохранение в назначенное время не состоялось, программа сделает его сразу при открытии</li>
+<li lang="en">Autosave works again: after an update over an older version, macOS could refuse to run the app on schedule</li>
+<li lang="en">The schedule is recreated every time the app is opened, so future updates won’t break it</li>
+<li lang="en">If a scheduled save didn’t happen, the app does it as soon as you open it</li>
+<li lang="zh">自动保存恢复正常：在旧版本上更新后，macOS 可能拒绝按计划启动程序</li>
+<li lang="zh">每次打开程序时都会重新创建计划，以后的更新不会再破坏它</li>
+<li lang="zh">如果预定的保存没有进行，打开程序时会立即补上</li>
+<li lang="ja">自動保存が再び動作します：旧版に上書きアップデートすると、macOS が予定時刻の起動を拒否することがありました</li>
+<li lang="ja">アプリを開くたびに予定を作り直すため、今後のアップデートで壊れることはありません</li>
+<li lang="ja">予定時刻の保存が行われなかった場合は、アプリを開いたときにすぐ保存します</li>
+<li lang="hi">अपने-आप सहेजना फिर काम करता है: पुराने संस्करण के ऊपर अपडेट के बाद macOS तय समय पर ऐप को चलने से रोक सकता था</li>
+<li lang="hi">ऐप खोलने पर हर बार शेड्यूल दोबारा बनता है, इसलिए आगे के अपडेट उसे नहीं बिगाड़ेंगे</li>
+<li lang="hi">अगर तय समय पर बैकअप नहीं हुआ, तो ऐप खुलते ही उसे कर देता है</li>
+</ul>
+]]></description>
+      <enclosure url="https://github.com/OzzyLabz/Ozzy-ai-chat-backup/releases/download/v2.3/Ozzy-AI-Chat-Backup.dmg" sparkle:edSignature="HAO7PNxxSXzdnNduML4thRdZvVT+3gZ50svWrEoehiy49SMBzR2sB+5Q0EDuFXqT5s43l+eeRpxJoNoAtMr3CA==" length="14985673" type="application/octet-stream"/>
+    </item>
+    <item>
       <title>2.2</title>
       <pubDate>Fri, 01 Jan 2027 18:50:45 +0000</pubDate>
       <sparkle:version>220</sparkle:version>
