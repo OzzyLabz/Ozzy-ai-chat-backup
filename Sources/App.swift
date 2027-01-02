@@ -55,6 +55,8 @@ enum Headless {
     }
 
     static func run(_ args: [String]) {
+        // Расписание только что создано заново при запуске окна — это не время сохранять.
+        if args.contains("--auto"), ScheduleMark.skipRun { return }
         var config = AppConfig.load()
         syncArchiveLang(&config)
         if !Build.demo, config.pinKitFolder() { var saved = AppConfig.load(); saved.kitFolder = config.kitFolder; saved.save() }
@@ -509,7 +511,7 @@ final class ViewModel: ObservableObject {
         guard c != config else { return }
         config = c
         c.save()
-        DispatchQueue.global().async { Scheduler.apply(c) }
+        Scheduler.queue.async { Scheduler.apply(c) }
     }
 
     var scheduleDate: Date {
@@ -1713,7 +1715,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
         }
         showWindow()
 
-        // Расписание приводим в порядок при каждом запуске — так переносы программы не ломают его.
+        // Расписание создаём заново при каждом запуске — так его не ломают ни переносы, ни обновления программы.
         vm.restoreLogin()
         if !Build.demo { vm.update { _ = $0.pinKitFolder() } }
         vm.loadKit()
@@ -1729,7 +1731,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
             }
         }
         let config = vm.config
-        DispatchQueue.global().async { Scheduler.apply(config) }
+        Scheduler.queue.async { Scheduler.apply(config, refresh: true) }
     }
 
     func applicationShouldHandleReopen(_ sender: NSApplication, hasVisibleWindows flag: Bool) -> Bool {

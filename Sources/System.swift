@@ -1,15 +1,34 @@
 import Foundation
+import Security
 import ServiceManagement
 import UserNotifications
 
 // Расписание через launchd: каждый день в выбранное время и при входе в систему.
 enum Scheduler {
-    static let label = "com.ozzy.backup-ai"
-    static var plistURL: URL { Paths.home.appendingPathComponent("Library/LaunchAgents/\(label).plist") }
+    // Проверка на временной задаче: BACKUP_AI_SCHEDULE_TEST=<имя задачи>, только вместе с BACKUP_AI_SUPPORT.
+    // Файл расписания тогда лежит в папке проверки, настоящие расписание и настройки не трогаются.
+    private static let testLabel: String? = {
+        let env = ProcessInfo.processInfo.environment
+        return !Build.demo && env["BACKUP_AI_SUPPORT"] != nil ? env["BACKUP_AI_SCHEDULE_TEST"] : nil
+    }()
+    static let off = Paths.isTest && testLabel == nil
+    static let label = testLabel ?? "com.ozzy.backup-ai"
+    static let folder = testLabel == nil ? Paths.home.appendingPathComponent("Library/LaunchAgents", isDirectory: true) : Paths.support
+    static var plistURL: URL { folder.appendingPathComponent("\(label).plist") }
     static var domain: String { "gui/\(getuid())" }
+    // Расписание меняется по очереди, в фоне: два изменения подряд не мешают друг другу.
+    static let queue = DispatchQueue(label: "com.ozzy.backup-ai.scheduler", qos: .utility)
+
+    // В проверке задача получает те же подмены папок, что и сама программа.
+    static func withTestEnv(_ plist: [String: Any]) -> [String: Any] {
+        guard testLabel != nil else { return plist }
+        var p = plist
+        p["EnvironmentVariables"] = ProcessInfo.processInfo.environment.filter { $0.key.hasPrefix("BACKUP_AI_") }
+        return p
+    }
 
     static func desiredPlist(_ config: AppConfig) -> [String: Any] {
-        [
+        withTestEnv([
             "Label": label,
             "ProgramArguments": [Bundle.main.executablePath ?? "", "--export", "--auto"],
             "StartCalendarInterval": ["Hour": config.hour, "Minute": config.minute],
@@ -17,7 +36,7 @@ enum Scheduler {
             "ProcessType": "Background",
             "StandardOutPath": Paths.launchLog.path,
             "StandardErrorPath": Paths.launchLog.path
-        ]
+        ])
     }
 
     static func currentPlist() -> NSDictionary? { NSDictionary(contentsOf: plistURL) }
@@ -26,21 +45,76 @@ enum Scheduler {
 
     // Приводит расписание в соответствие с настройками. Вызывается при запуске программы,
     // поэтому после переноса программы в другую папку путь в расписании исправится сам.
-    static func apply(_ config: AppConfig) {
-        guard !Paths.isTest else { return }
-        KitScheduler.apply(config)
+    //
+    // refresh — при запуске окна: задачи создаются заново, даже если файл расписания прежний.
+    // При входе в систему macOS привязывает задачу к подписи программы, а подпись у каждой версии своя:
+    // после обновления macOS отклоняет все запуски по расписанию («Launch Constraint Violation»), и само это не проходит.
+    // У задачи, созданной заново, привязки нет, поэтому она переживает и обновление, поставленное при выходе.
+    static func apply(_ config: AppConfig, refresh: Bool = false) {
+        guard !off else { return }
+        KitScheduler.apply(config, refresh: refresh)
         guard config.autoEnabled, config.setupDone else { remove(); return }
         let wanted = desiredPlist(config) as NSDictionary
-        if let current = currentPlist(), current == wanted { return }
+        let same = currentPlist() == wanted
+        if same && !refresh { return }
         Paths.ensureSupport()
-        try? FileManager.default.createDirectory(at: plistURL.deletingLastPathComponent(), withIntermediateDirectories: true)
+        // Новая задача сразу запускается (RunAtLoad). Если программа прежняя и сохранение не пропущено, сохранять незачем.
+        let app = signature
+        let quiet = same && ScheduleMark.load()?.app == app && !missed(config)
+        register(label, plistURL, wanted) { ScheduleMark(app: app, date: Date(), quiet: quiet).save() }
+    }
+
+    // Создаёт задачу заново. Идущее сохранение не прерывает — ждёт, пока оно закончится.
+    static func register(_ label: String, _ url: URL, _ plist: NSDictionary, before: () -> Void = {}) {
+        var waits = 0
+        while waits < 300, isRunning(label) { Thread.sleep(forTimeInterval: 2); waits += 1 }
+        try? FileManager.default.createDirectory(at: url.deletingLastPathComponent(), withIntermediateDirectories: true)
         launchctl(["bootout", "\(domain)/\(label)"])
-        wanted.write(to: plistURL, atomically: true)
-        launchctl(["bootstrap", domain, plistURL.path])
+        if NSDictionary(contentsOf: url) != plist { plist.write(to: url, atomically: true) }
+        before()
+        // macOS снимает прежнюю задачу не мгновенно: пробуем, пока новая не встанет.
+        for _ in 0..<20 {
+            if launchctl(["bootstrap", domain, url.path]) == 0 { return }
+            Thread.sleep(forTimeInterval: 0.5)
+        }
+        NSLog("Расписание %@ не создано", label)
+    }
+
+    static func isRunning(_ label: String) -> Bool {
+        let p = Process(), out = Pipe()
+        p.executableURL = URL(fileURLWithPath: "/bin/launchctl")
+        p.arguments = ["list", label]
+        p.standardOutput = out
+        p.standardError = FileHandle.nullDevice
+        guard (try? p.run()) != nil else { return false }
+        let text = String(decoding: out.fileHandleForReading.readDataToEndOfFile(), as: UTF8.self)
+        p.waitUntilExit()
+        return text.contains("\"PID\" =")
+    }
+
+    // Последнее время по расписанию прошло, а сохранения после него не было.
+    static func missed(_ config: AppConfig, now: Date = Date()) -> Bool {
+        let cal = Calendar.current
+        guard let last = AppStatus.load().lastRun,
+              let today = cal.date(bySettingHour: config.hour, minute: config.minute, second: 0, of: now),
+              let planned = today <= now ? today : cal.date(byAdding: .day, value: -1, to: today) else { return true }
+        return last < planned && now.timeIntervalSince(planned) > 120
+    }
+
+    // Отпечаток подписи этой сборки: по нему же macOS узнаёт программу.
+    static var signature: String {
+        var code: SecCode?, file: SecStaticCode?, info: CFDictionary?
+        if SecCodeCopySelf([], &code) == errSecSuccess, let code,
+           SecCodeCopyStaticCode(code, [], &file) == errSecSuccess, let file,
+           SecCodeCopySigningInformation(file, [], &info) == errSecSuccess,
+           let hash = (info as? [String: Any])?[kSecCodeInfoUnique as String] as? Data {
+            return hash.map { String(format: "%02x", $0) }.joined()
+        }
+        return Bundle.main.object(forInfoDictionaryKey: "CFBundleVersion") as? String ?? "?"
     }
 
     static func remove() {
-        guard !Paths.isTest else { return }
+        guard !off else { return }
         guard isInstalled else { return }
         launchctl(["bootout", "\(domain)/\(label)"])
         try? FileManager.default.removeItem(at: plistURL)
@@ -66,27 +140,41 @@ enum Scheduler {
     }
 }
 
+// Пометка к созданию расписания: для какой сборки оно создано и нужно ли сохранять сразу.
+struct ScheduleMark: Codable {
+    var app: String
+    var date: Date
+    var quiet: Bool
+
+    private static let url = Paths.support.appendingPathComponent("schedule.json")
+    static func load() -> ScheduleMark? { JSONFile.load(ScheduleMark.self, from: url) }
+    func save() { JSONFile.save(self, to: Self.url) }
+
+    // Задачу только что создали заново при запуске окна, сохранять нечего.
+    static var skipRun: Bool {
+        guard let m = load(), m.quiet else { return false }
+        return abs(Date().timeIntervalSince(m.date)) < 30
+    }
+}
+
 // Своё время для навыков и MCP (когда выключено «Вместе с переписками»): вторая задача launchd.
 enum KitScheduler {
-    static let label = "com.ozzy.backup-ai.kit"
-    static var plistURL: URL { Paths.home.appendingPathComponent("Library/LaunchAgents/\(label).plist") }
+    static let label = Scheduler.label + ".kit"
+    static var plistURL: URL { Scheduler.folder.appendingPathComponent("\(label).plist") }
 
-    static func apply(_ config: AppConfig) {
-        guard !Paths.isTest else { return }
+    static func apply(_ config: AppConfig, refresh: Bool = false) {
+        guard !Scheduler.off else { return }
         guard config.setupDone, config.kitEnabled, !config.kitWithChats else { remove(); return }
-        let wanted: NSDictionary = [
+        let wanted = Scheduler.withTestEnv([
             "Label": label,
             "ProgramArguments": [Bundle.main.executablePath ?? "", "--kit", "--auto"],
             "StartCalendarInterval": ["Hour": config.kitHour, "Minute": config.kitMinute],
             "ProcessType": "Background",
             "StandardOutPath": Paths.launchLog.path,
             "StandardErrorPath": Paths.launchLog.path
-        ]
-        if let current = NSDictionary(contentsOf: plistURL), current == wanted { return }
-        try? FileManager.default.createDirectory(at: plistURL.deletingLastPathComponent(), withIntermediateDirectories: true)
-        Scheduler.launchctl(["bootout", "\(Scheduler.domain)/\(label)"])
-        wanted.write(to: plistURL, atomically: true)
-        Scheduler.launchctl(["bootstrap", Scheduler.domain, plistURL.path])
+        ]) as NSDictionary
+        if !refresh, NSDictionary(contentsOf: plistURL) == wanted { return }
+        Scheduler.register(label, plistURL, wanted)
     }
 
     static func remove() {
